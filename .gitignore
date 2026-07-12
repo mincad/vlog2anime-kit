@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+bridge/inbox/
+bridge/outbox/
+bridge/devlog/
+bridge/stats.json
+bridge/config.json

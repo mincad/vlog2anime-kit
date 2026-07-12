@@ -1,0 +1,51 @@
+{
+  "default": {
+    "description": "ハイブリッド合成の標準構成 (steps10, 環境光プリグレード, 分離出力)。refは自分のキャラ画像(グレー背景版)に差し替えること",
+    "prompt": "anime style, cel shading, flat colors, <describe your character>, talking to the camera",
+    "args": {
+      "composite": true,
+      "split_output": true,
+      "ref": "your_char_ref_grey.png",
+      "steps": 10,
+      "composite_denoise": 0.55,
+      "refine_relight": 1.0,
+      "comp_expand": -2,
+      "comp_feather": 2,
+      "env_cast": 0.5,
+      "env_light": 0.5
+    }
+  },
+  "default_hd": {
+    "description": "720p級 (Wan学習中心解像度)。品質↑・時間2.3倍。本番カット用",
+    "prompt": "anime style, cel shading, flat colors, <describe your character>, talking to the camera",
+    "args": {
+      "composite": true,
+      "split_output": true,
+      "hd": true,
+      "ref": "your_char_ref_grey.png",
+      "steps": 10,
+      "composite_denoise": 0.55,
+      "refine_relight": 1.0,
+      "comp_expand": -2,
+      "comp_feather": 2,
+      "env_cast": 0.5,
+      "env_light": 0.5
+    }
+  },
+  "default_fast": {
+    "description": "高速ラフ確認用 (steps 6)",
+    "prompt": "anime style, cel shading, flat colors, <describe your character>, talking to the camera",
+    "args": {
+      "composite": true,
+      "split_output": true,
+      "ref": "your_char_ref_grey.png",
+      "steps": 6,
+      "composite_denoise": 0.55,
+      "refine_relight": 1.0,
+      "comp_expand": -2,
+      "comp_feather": 2,
+      "env_cast": 0.5,
+      "env_light": 0.5
+    }
+  }
+}
