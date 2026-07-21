@@ -1,31 +1,30 @@
-# SCAIL-2 safe character replacement
+# SCAIL-2安全キャラクター置換
 
 実写人物を参照キャラクターへ変換し、元人物を露出させず実写背景へ戻すための
-ComfyUI API workflow builderです。特定キャラクターの参照画像・prompt・LoRAや、
+ComfyUI APIワークフロービルダーです。特定キャラクターの参照画像・プロンプト・LoRAや、
 自動投入基盤には依存しません。
 
 ```text
-source video + reference image
+実写動画 + キャラ参照画像
               │
               ▼
-     SCAIL-2 full-frame generation
+       SCAIL-2フルフレーム生成
               │
-              ├── generated character matte (SAM3 → MatAnyone2)
-              └── source-person matte (SAM3 video track)
+              ├── 生成キャラマット（SAM3 → MatAnyone2）
+              └── 元人物マット（SAM3全尺追跡）
                             │
                             ▼
-       safe union = dilated source person ∪ generated character
+       safety mask = 元人物の拡張マット ∪ 生成キャラマット
                             │
                             ▼
-            generated pixels inside safe union
-            real pixels outside safe union
+              mask内は生成映像 / 外側は実写背景
 ```
 
 ## 公開物に含まれないもの
 
 - モデル、checkpoint、LoRAの重み
 - キャラクター参照画像
-- キャラクター固有prompt
+- キャラクター固有プロンプト
 - マシン固有のservice、IP、絶対パス
 
 キャラクターLoRAは任意です。使用する場合だけ、ユーザー自身のファイル名を
@@ -80,8 +79,8 @@ python3 scail_convert.py \
 ```
 
 - `--length`は `4n+1`、最大81を推奨します。
-- 長尺は `--segments` を増やします。各segmentは前segment末尾5フレームを
-  アンカーとしてExtendされます。
+- 長尺は `--segments` を増やします。各区間は前区間の末尾5フレームを
+  アンカーとして延長されます。
 - 任意のキャラクターLoRAは `--char-lora your_character.safetensors`。
 - `--dry` はComfyUIへ送らずAPI graph JSONをstdoutへ出します。
 
@@ -105,11 +104,11 @@ python3 safe_composite.py \
 
 合成は3段階です。
 
-1. 元人物マット外周へ生成側33%のdonor帯
-2. 中間帯へ生成側67%のdonor帯
-3. 元人物coreと生成キャラ領域は生成側100%
+1. 元人物マット外周へ生成側33%の補完帯
+2. 中間帯へ生成側67%の補完帯
+3. 元人物の中心と生成キャラ領域は生成側100%
 
-このため生成キャラが元人物より小さい、または少し位置がずれても、元人物coreから
+このため生成キャラが元人物より小さい、または少し位置がずれても、元人物の中心から
 実写ピクセルを選択しません。
 
 ## 4. 保護マットQC
@@ -125,7 +124,7 @@ python3 validate_masks.py \
 
 ## 注意
 
-- SCAIL full-frameは背景も再生成します。必ずsafe composite後の映像を完成版に使います。
+- SCAIL-2の全画面出力は背景も再生成します。必ず安全合成後の映像を完成版に使います。
 - `--seed-frame`にはキャラ全身が確認できるフレームを選びます。
 - 複数人物では`--person-indices`を空にすると検出人物をすべて保護します。
-- マット動画をH.264で保存するとQCにわずかな圧縮誤差が入ります。可能ならlosslessを使ってください。
+- マット動画をH.264で保存するとQCにわずかな圧縮誤差が入ります。可能なら可逆圧縮を使ってください。

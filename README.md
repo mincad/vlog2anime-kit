@@ -1,109 +1,174 @@
 # vlog2anime-kit
 
-実写動画の人物を、参照画像のアニメキャラに置き換えるV2Vパイプライン（Wan 2.2 Animate / ComfyUI）。
-グレー背景でキャラを生成（moveモード＝絵柄・ロングヘアがマスクに拘束されない）し、
-クリーンプレート化した実写へワークフロー内合成、低denoiseリファインで照明・エッジ・時間整合を
-モデルに吸収させる「ハイブリッド合成」方式。After Effects からカットを投げて自動往復する
-ブリッジ＋ドッキングパネルつき。
+実写動画の人物を参照画像のアニメキャラクターへ変換し、元人物を露出させずに
+実写背景へ戻すためのComfyUIワークフロー集です。
 
-Replace a person in live-action footage with an anime character (Wan 2.2 Animate + ComfyUI),
-with an in-graph hybrid compositing pipeline and an After Effects round-trip bridge.
+現在の推奨経路は **SCAIL-2変換 → SAM3人物追跡 → MatAnyone2キャラマット →
+安全合成 → マット漏れQC** です。キャラクター固有の参照画像・プロンプト・LoRA、
+モデル本体、自動投入基盤は含みません。
 
-## 特徴
+## 現在の推奨ワークフロー
 
-- **ハイブリッド合成**: moveモード生成 → 実写人物のクリーンプレート化（インペイント）→
-  時間安定マット（[ComfyUI-AnimeRembg](https://github.com/mincad/ComfyUI-AnimeRembg)）→
-  低denoiseリファイン（relight LoRA＋キャラLoRA対応）
-- **長尺チャンク連結**: continue_motion＋クロスフェード結合、チャンク単位レジューム、
-  tail clean（後半チャンクの背景ノイズ・幻影キャラの複利増幅を毎チャンクリセット）
-- **環境光プリグレード**: 背景色調転写（ColorMatch mvgd）＋ライトラップを決定論的に前置し、
-  リファインで焼き込み（チラつきゼロ）
-- **AE用分離出力**: fg（キャラ＋再生成領域RGBA ProRes4444）/ bg（同領域を抜いた実写）/ matte
-- **AEブリッジ**: 共有フォルダのウォッチャー（systemd）＋ ScriptUI ドッキングパネル。
-  work area/選択レイヤーをワンクリックで投げ、進捗表示→完了で自動取込・配置
-- **SCAIL-2安全合成（workflow only）**: SCAIL-2変換後、SAM3で元人物を全尺追跡し、
-  MatAnyone2の生成キャラマットとunion。元人物coreを生成側100%で埋める汎用API workflow。
-  個人キャラ資産や自動投入基盤を含まない。詳細は [`scail2_safe/`](scail2_safe/)。
+```text
+実写動画 + キャラ参照画像
+          │
+          ▼
+    SCAIL-2でキャラ変換
+          │
+          ├─ SAM3で元人物を全尺追跡
+          └─ SAM3 + MatAnyone2で生成キャラをマット化
+                         │
+                         ▼
+      safety mask = 元人物の拡張マット ∪ 生成キャラマット
+                         │
+                         ▼
+        safety mask内は生成映像 / 外側は実写背景
+                         │
+                         ▼
+                  人物保護マットQC
+```
 
-## ⚠️ 環境依存について（重要）
+生成キャラが元人物より小さい場合や少し位置がずれた場合でも、元人物の中心領域では
+実写ピクセルを選択しません。
 
-**単一環境（NVIDIA DGX Spark / GB10 / aarch64 / 128GB統合メモリ / CUDA 13 / ComfyUI v0.24）で
-開発・検証されています。** 他環境での動作は未検証です。特に:
+詳細なセットアップと全オプションは
+[`scail2_safe/README.md`](scail2_safe/README.md)を参照してください。
 
-- `run_long.py` は `~/ComfyUI` / `~/comfyui-env` のパス規約と、下記の具体的なモデルファイル名を前提
-- ポーズ検出は onnxruntime **CPU** 実行前提（aarch64にGPU wheelが無いため。x86_64ならGPU化可）
-- 生成解像度・チャンク長（77フレーム=Wanの学習窓81以内）・16fps はチューニング済みの定数
-- VRAM/メモリ: 480p級で~40GB、720p級(--hd)で~85GBを観測（統合メモリ環境）。
-  ディスクリートGPUでは offload 挙動が異なるはず
+## 最短の使い方
+
+### 1. 入力動画を16fpsへ変換
+
+横動画の例です。
+
+```bash
+ffmpeg -i input.mp4 \
+  -vf "fps=16,scale=896:512:force_original_aspect_ratio=increase,crop=896:512" \
+  -an -c:v libx264 -crf 12 -pix_fmt yuv420p \
+  ~/ComfyUI/input/source_16fps.mp4
+
+cp reference.png ~/ComfyUI/input/reference.png
+```
+
+### 2. SCAIL-2でキャラクター変換
+
+```bash
+cd scail2_safe
+
+python3 scail_convert.py \
+  --video source_16fps.mp4 \
+  --ref reference.png \
+  --prompt "anime character, hand-drawn linework, flat colors" \
+  --negative "photorealistic, 3d render, extra people" \
+  --length 81 --segments 1 \
+  --width 896 --height 512
+```
+
+生成された `*_full_*.mp4` をComfyUIのinputディレクトリへ移します。
+
+### 3. 元人物を保護して実写背景へ合成
+
+```bash
+python3 safe_composite.py \
+  --generated-video generated_full.mp4 \
+  --real-video source_16fps.mp4 \
+  --frames 81 --width 896 --height 512
+```
+
+主な出力:
+
+- `*_comp_*.mp4` — 完成合成
+- `*_character_matte_*.mp4` — 生成キャラクターマット
+- `*_person_matte_*.mp4` — 元人物マット
+- `*_safety_matte_*.mp4` — 最終保護領域
+
+### 4. 人物保護を検査
+
+```bash
+python3 validate_masks.py \
+  --person-matte output_person_matte.mp4 \
+  --safety-matte output_safety_matte.mp4
+```
+
+`protection_leak_pixels`と`protection_leak_ratio`をJSONで返します。
+
+## 解像度
+
+| 向き | 標準 | 高解像度例 |
+|---|---:|---:|
+| 横 | 896×512 | 1216×704 |
+| 縦 | 512×896 | 704×1216 |
+
+生成動画と実写動画は、同じfps・尺・解像度・画角へ揃えてください。
+`--length`は `4n+1`（49 / 61 / 77 / 81など）、最大81を推奨します。
 
 ## 必要なもの
 
-### モデル（ComfyUI models/ 配下）
+### ComfyUI
 
-| 種類 | ファイル | 入手元 |
+新しいComfyUIに含まれる以下のノードを使用します。
+
+- `WanSCAILToVideo`
+- `SCAIL2ColoredMask`
+- `SAM3_Detect`
+- `SAM3_VideoTrack`
+- `LoadVideo` / `CreateVideo` / `SaveVideo`
+
+追加カスタムノード:
+
+- [ComfyUI-MatAnyone](https://github.com/FuouM/ComfyUI-MatAnyone)
+
+コマンドライン側では `python3`、`ffmpeg`、`ffprobe` を使用します。
+
+### モデル
+
+モデルやLoRAの重みはこのリポジトリに含まれません。既定のファイル名は以下です。
+すべてCLI引数で変更できます。
+
+| 種類 | 既定ファイル名 |
+|---|---|
+| SCAIL-2 diffusion | `wan2.1_14B_SCAIL_2_fp8_scaled.safetensors` |
+| SCAIL-2 DPO LoRA | `wan2.1_SCAIL_2_DPO_lora_bf16.safetensors` |
+| 6-step蒸留LoRA | `lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors` |
+| SAM3 | `sam3.1_multiplex_fp16.safetensors` |
+| text encoder | `umt5_xxl_fp8_e4m3fn_scaled.safetensors` |
+| VAE | `wan_2.1_vae.safetensors` |
+| CLIP Vision | `clip_vision_h.safetensors` |
+| MatAnyone2 | `matanyone2.pth` |
+
+キャラクターLoRAは任意です。利用者自身のLoRAを使う場合のみ
+`--char-lora your_character.safetensors`を指定します。
+
+## 安全合成の仕組み
+
+安全合成は元人物マットを3段階に拡張します。
+
+1. 外周: 生成映像を33%混ぜる補完帯
+2. 中間: 生成映像を67%混ぜる補完帯
+3. 元人物の中心＋生成キャラ領域: 生成映像100%
+
+最終マスクは `dilate(元人物) ∪ 生成キャラ`。背景の大部分は元の実写をそのまま使い、
+元人物が存在した領域だけは生成側で確実に埋めます。
+
+## リポジトリ構成
+
+| パス | 内容 | 推奨度 |
 |---|---|---|
-| diffusion_models | `wan2.2_animate_14B_fp8_e4m3fn_scaled_KJ_v2.safetensors` | Kijai/WanVideo_comfy |
-| diffusion_models | `wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors`（リファイン用） | Comfy-Org |
-| text_encoders | `umt5_xxl_fp8_e4m3fn_scaled.safetensors` | Comfy-Org |
-| vae | `wan_2.1_vae.safetensors` | Comfy-Org |
-| clip_vision | `clip_vision_h.safetensors` | Comfy-Org |
-| loras | `lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors` | Kijai |
-| loras | `WanAnimate_relight_lora_fp16.safetensors` | Kijai/Wan22_relight |
-| loras | `wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors` | lightx2v |
-| detection | `vitpose-l-wholebody.onnx`, `yolov10m.onnx` | JunkyByte/easy_ViTPose, Wan-AI |
+| `scail2_safe/` | SCAIL-2変換・安全合成・QC | **推奨** |
+| `run_long.py` | 旧Wan2.2 Animate長尺変換 | Legacy |
+| `workflows/` | 旧Wan2.2 Animateの編集用workflow | Legacy |
+| `bridge/` | 旧共有フォルダ監視ブリッジ | Legacy |
+| `ae/` | 旧After Effectsパネル | Legacy |
 
-### カスタムノード
+旧Wan2.2 Animate経路は互換用に残しています。新規利用では `scail2_safe/` を推奨します。
 
-- [ComfyUI-AnimeRembg](https://github.com/mincad/ComfyUI-AnimeRembg)（本キットの時間安定マット）
-- [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes)
-- [ComfyUI-WanAnimatePreprocess](https://github.com/kijai/ComfyUI-WanAnimatePreprocess)
-- VideoHelperSuite（VHS_LoadVideo）
+## 制限事項
 
-### その他
+- SCAIL-2の全画面出力は背景も再生成します。完成版には必ず安全合成後の映像を使ってください。
+- `--seed-frame`には生成キャラ全身が確認できるフレームを選んでください。
+- 81フレームを超える動画は `--segments` で延長します。ショット単位で分割した方が安定します。
+- 必要VRAM・速度・利用可能な精度はGPU、モデル形式、ComfyUI設定で大きく変わります。
+- 公開コードは特定キャラクターの同一性を保証しません。必要に応じて参照画像、プロンプト、任意LoRAを調整してください。
 
-- Python: `rembg`, `scipy`（ComfyUIのvenvへ）
-- `ffmpeg`（ProRes 4444エンコード）
-- AE連携を使う場合: DGX側にSamba共有、Windows側にAfter Effects 2024+
+## ライセンス
 
-## 使い方
-
-### 1. キャラ参照画像の準備
-
-自分のキャラの全身立ち絵を用意し、**背景を生成時グレー(219,224,226)に差し替えた版**を
-`ComfyUI/input/` に置く（白背景のままだと髪に白い房として混入する。rembgで抜いてグレーに載せる）。
-
-### 2. 変換
-
-```bash
-python3 run_long.py --video <clip.mp4> --run <tag> --composite \
-  --ref your_char_ref_grey.png --steps 10 \
-  --composite-denoise 0.55 --refine-relight 1.0 \
-  --comp-expand -2 --comp-feather 2 --env-cast 0.5 --env-light 0.5 \
-  --prompt "anime style, cel shading, flat colors, <キャラの外見を正確に記述>, talking to the camera"
-```
-
-- `--hd` で720p級（品質↑・時間2.3倍）、`--landscape` で横長
-- キャラLoRA（任意・推奨）: musubi-tuner で **Wan2.1 t2v-14B** に学習したものを
-  `--char-lora` と `--refine-char-lora` に指定。**refと衣装・デザインが完全一致していること**
-  （不一致LoRAは髪型・服のドリフトを引き起こす）。キャプションは「変わるもの
-  （ポーズ/構図/背景）だけ」書き、髪色・服・画風は書かずトリガーに吸収させる
-- 出力: `~/vlog2anime_out/<tag>/` に raw.mp4 / fg・bg ProRes4444 / matte.mp4
-
-### 3. AEブリッジ（任意）
-
-1. DGX側: `bridge/` を配置し、systemd user unit で `watcher.py` を常駐
-   （`bridge/README_bridge.md` 参照）。Discord通知は `bridge/config.json` に
-   `{"discord_webhook": "..."}` で任意設定
-2. 共有: inbox/outbox をSamba等でWindowsへ公開
-3. AE側: `ae/install.bat` を管理者実行 → AE再起動 → ウィンドウメニューから
-   DGXBridge.jsx（ドッキング可能）。ブリッジフォルダを設定して「ワークエリアを送信」
-
-## 運用の勘所
-
-- **カットは5秒（77フレーム@16fps）以内に切る**と1チャンク完結＝継ぎ目なし・品質最良
-- Wanの学習窓（81フレーム）を超える単発生成は品質が崩壊する（チャンク延長はしない）
-- ETAはプリセット別の実測s/frameを自動学習（`bridge/stats.json`）
-
-## License
-
-MIT
+[MIT License](LICENSE)
