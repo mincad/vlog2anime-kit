@@ -21,6 +21,9 @@ with an in-graph hybrid compositing pipeline and an After Effects round-trip bri
 - **AE用分離出力**: fg（キャラ＋再生成領域RGBA ProRes4444）/ bg（同領域を抜いた実写）/ matte
 - **AEブリッジ**: 共有フォルダのウォッチャー（systemd）＋ ScriptUI ドッキングパネル。
   work area/選択レイヤーをワンクリックで投げ、進捗表示→完了で自動取込・配置
+- **SCAIL-2安全合成（workflow only）**: SCAIL-2変換後、SAM3で元人物を全尺追跡し、
+  MatAnyone2の生成キャラマットとunion。元人物coreを生成側100%で埋める汎用API workflow。
+  個人キャラ資産や自動投入基盤を含まない。詳細は [`scail2_safe/`](scail2_safe/)。
 
 ## ⚠️ 環境依存について（重要）
 
