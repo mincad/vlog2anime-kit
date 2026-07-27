@@ -3,9 +3,9 @@
 実写動画の人物を参照画像のアニメキャラクターへ変換し、元人物を露出させずに
 実写背景へ戻すためのComfyUIワークフロー集です。
 
-現在の推奨経路は **SCAIL-2変換 → SAM3人物追跡 → MatAnyone2キャラマット →
-安全合成 → マット漏れQC** です。キャラクター固有の参照画像・プロンプト・LoRA、
-モデル本体、自動投入基盤は含みません。
+現在の推奨経路は **Wan2.2 Animate/SCAIL-2でキャラ生成 → SAM3＋MatAnyone2 →
+人物presence gate → LTX-2.3 Clean Plate → マスク限定refine** です。
+キャラクター固有の参照画像・プロンプト・LoRA、モデル本体、Drive watcherは含みません。
 
 ## 現在の推奨ワークフロー
 
@@ -13,28 +13,34 @@
 実写動画 + キャラ参照画像
           │
           ▼
-    SCAIL-2でキャラ変換
+ Wan2.2 Animate / SCAIL-2でキャラ変換
           │
-          ├─ SAM3で元人物を全尺追跡
-          └─ SAM3 + MatAnyone2で生成キャラをマット化
+          ├─ SAM3で元人物を追跡
+          └─ MatAnyone2で生成キャラをマット化
                          │
                          ▼
-      safety mask = 元人物の拡張マット ∪ 生成キャラマット
+         人物不在・巨大キャラフレームをgate
+                         │
+        ┌────────────────┴───────────────┐
+        ▼                                ▼
+ LTX-2.3 Clean Plate              キャラクターマット
+        └────────────────┬───────────────┘
                          │
                          ▼
-        safety mask内は生成映像 / 外側は実写背景
+       人物領域だけ背景置換 → キャラ合成
                          │
                          ▼
-                  人物保護マットQC
+      safety matte限定refine → AE用FG/BG分離
 ```
 
 生成キャラが元人物より小さい場合や少し位置がずれた場合でも、元人物の中心領域では
 実写ピクセルを選択しません。
 
-詳細なセットアップと全オプションは
+最新版の実行順は[`latest_flow/README.md`](latest_flow/README.md)を参照してください。
+従来のSCAIL-2安全合成のみを使う場合は
 [`scail2_safe/README.md`](scail2_safe/README.md)を参照してください。
 
-## 最短の使い方
+## SCAIL-2単体fallbackの最短手順
 
 ### 1. 入力動画を16fpsへ変換
 
@@ -101,7 +107,7 @@ python3 validate_masks.py \
 生成動画と実写動画は、同じfps・尺・解像度・画角へ揃えてください。
 `--length`は `4n+1`（49 / 61 / 77 / 81など）、最大81を推奨します。
 
-## 必要なもの
+## SCAIL-2単体fallbackに必要なもの
 
 ### ComfyUI
 
@@ -153,13 +159,14 @@ python3 validate_masks.py \
 
 | パス | 内容 | 推奨度 |
 |---|---|---|
-| `scail2_safe/` | SCAIL-2変換・安全合成・QC | **推奨** |
+| `latest_flow/` | Clean Plate・長尺MatAnyone2・gate・refine・AE分離 | **推奨** |
+| `scail2_safe/` | SCAIL-2変換・安全合成・QC | 推奨fallback |
 | `run_long.py` | 旧Wan2.2 Animate長尺変換 | Legacy |
 | `workflows/` | 旧Wan2.2 Animateの編集用workflow | Legacy |
 | `bridge/` | 旧共有フォルダ監視ブリッジ | Legacy |
 | `ae/` | 旧After Effectsパネル | Legacy |
 
-旧Wan2.2 Animate経路は互換用に残しています。新規利用では `scail2_safe/` を推奨します。
+旧Wan2.2 Animate経路は互換用に残しています。新規利用では`latest_flow/`を推奨します。
 
 ## 制限事項
 
@@ -172,3 +179,6 @@ python3 validate_masks.py \
 ## ライセンス
 
 [MIT License](LICENSE)
+
+MITの対象は本リポジトリ内のコードです。モデル重みと外部カスタムノードには、
+それぞれの配布元ライセンス・利用条件が適用されます。
